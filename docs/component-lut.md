@@ -3,6 +3,7 @@
 Build the alternate executable from the root of this Main_MiSTer branch with the ARM GNU 10.2.1 hard-float toolchain on PATH.
 
 ```sh
+export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
 make -j4 MAKEFLAGS= MiSTer_component
 sha256sum MiSTer_component
 ```
