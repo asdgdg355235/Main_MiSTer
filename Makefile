@@ -73,6 +73,10 @@ ifneq ($(DEBUG),1)
 	$(Q)$(STRIP) $@
 endif
 
+.PHONY: MiSTer_component
+MiSTer_component: $(BUILDDIR)/MiSTer
+	cp $< $@
+
 .PHONY: clean
 clean:
 	$(Q)rm -rf bin

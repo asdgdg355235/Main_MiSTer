@@ -50,6 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "osd.h"
 #include "hardware.h"
 #include "menu.h"
+#include "component_config.h"
 #include "user_io.h"
 #include "debug.h"
 #include "fpga_io.h"
@@ -172,6 +173,7 @@ enum MENU
 	MENU_VIDEOPROC2,
 	MENU_COEFF_FILE_SELECTED,
 	MENU_GAMMA_FILE_SELECTED,
+	MENU_COMPONENT_FILE_SELECTED,
 	MENU_SMASK_FILE_SELECTED,
 	MENU_PRESET_FILE_SELECTED,
 
@@ -1279,6 +1281,26 @@ static void joymap_system_return(int system_sub, int core_sub)
 {
 	menustate = is_menu() ? MENU_SYSTEM1 : MENU_COMMON1;
 	menusub = is_menu() ? system_sub : core_sub;
+}
+
+static const char *component_label;
+static unsigned long component_timer;
+
+static void component_progress(unsigned percent)
+{
+	if (percent == 0)
+	{
+		OsdClear();
+		OsdSetTitle("Component LUT");
+	}
+	// transfer() has released IO before the OSD opens its own SPI transaction.
+	if (percent % 5 == 0)
+	{
+		char message[32];
+		snprintf(message, sizeof(message), " Uploading LUT  %u%%", percent);
+		OsdWrite(2, message);
+		OsdUpdate();
+	}
 }
 
 void HandleUI(void)
@@ -3476,8 +3498,10 @@ void HandleUI(void)
 		break;
 
 	case MENU_VIDEOPROC1:
+		component_label = component_status();
+		component_timer = GetTimer(250);
 		helptext_idx = 0;
-		menumask = 0x7FFF;
+		menumask = component_supported() ? 0x1FFFF : 0x7FFF;
 		OsdSetTitle("Video Processing");
 		menustate = MENU_VIDEOPROC2;
 		parentstate = MENU_VIDEOPROC1;
@@ -3556,7 +3580,15 @@ void HandleUI(void)
 			MenuWrite(n++, " Reset to Defaults", menusub == 13);
 
 			MenuWrite(n++);
-			MenuWrite(n++, STD_BACK, menusub == 14);
+			snprintf(s, sizeof(s), " Component LUT: %s", component_label);
+			MenuWrite(n++, s, component_supported() && menusub == 14, !component_supported());
+			if (component_supported())
+			{
+				const char *file = strrchr(component_path(), '/');
+				snprintf(s, sizeof(s), " %.26s", *component_path() ? (file ? file + 1 : component_path()) : "Select .mcl file");
+				MenuWrite(n++, s, menusub == 15);
+			}
+			MenuWrite(n++, STD_BACK, menusub == (component_supported() ? 16 : 14));
 
 			if (!adjvisible) break;
 			firstmenu += adjvisible;
@@ -3564,6 +3596,11 @@ void HandleUI(void)
 		break;
 
 	case MENU_VIDEOPROC2:
+		if (component_supported() && CheckTimer(component_timer))
+		{
+			component_timer = GetTimer(250);
+			if (strcmp(component_label, component_status())) menustate = parentstate;
+		}
 		if (menu || left)
 		{
 			menusub = 8;
@@ -3691,10 +3728,24 @@ void HandleUI(void)
 
 			case 13:
 				video_cfg_reset();
+				if (component_supported()) component_set("", false);
 				menustate = parentstate;
 				break;
 
+			case 15:
+				SelectFile(*component_path() ? component_path() : GAMMA_DIR, "MCL", SCANO_DIR, MENU_COMPONENT_FILE_SELECTED, parentstate);
+				break;
+
 			case 14:
+				if (component_supported())
+				{
+					menustate = parentstate;
+					if (!*component_path()) SelectFile(GAMMA_DIR, "MCL", SCANO_DIR, MENU_COMPONENT_FILE_SELECTED, parentstate);
+					else component_toggle(component_progress);
+					break;
+				}
+				// fall through
+			case 16:
 				menusub = 7;
 				menustate = MENU_COMMON1;
 				break;
@@ -4453,6 +4504,11 @@ void HandleUI(void)
 			}
 			menustate = MENU_VIDEOPROC1;
 		}
+		break;
+
+	case MENU_COMPONENT_FILE_SELECTED:
+		menustate = MENU_VIDEOPROC1;
+		component_set(selPath, true, component_progress);
 		break;
 
 	case MENU_GAMMA_FILE_SELECTED:
